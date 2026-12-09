@@ -1,5 +1,5 @@
 import express from 'express';
-import { MongoClient } from 'mongodb';
+import { MongoClient, ObjectId } from 'mongodb';
 import cors from 'cors';
 import 'dotenv/config'
 
@@ -40,6 +40,24 @@ app.post("/addequipments",async(req,res)=>{
     const result = await equipmentsCollection.insertOne(equipments);
     console.log(result)
     res.send(result)
+})
+app.get("/equipments",async(req,res)=>{
+    const query={}
+    if(req.query.ownerId){
+        query.ownerId = {
+      $regex: `^${req.query.ownerId}$`,
+      $options: "i"
+    };
+    }
+
+    const result=await equipmentsCollection.find(query).toArray()
+    res.send(result)
+})
+app.delete("/equipments/:id",async(req,res)=>{
+  const id = req.params.id;
+  console.log(id)
+  const result = await equipmentsCollection.deleteOne({_id:new ObjectId(id)})
+  res.send(result)
 })
 
 
