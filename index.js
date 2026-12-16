@@ -32,6 +32,20 @@ const bookingsCollection = db.collection("bookings");
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 const RENTAL_TYPES = ["Daily", "Weekly", "Monthly"];
+const RENTAL_STATUSES = [
+    "PENDING",
+    "CONFIRMED",
+    "READY_FOR_PICKUP",
+    "DELIVERED",
+    "ACTIVE",
+    "RETURN_REQUESTED",
+    "RETURNED",
+    "COMPLETED",
+    "CANCELLED",
+    "REJECTED",
+    "OVERDUE",
+    "DISPUTED",
+];
 
 function parseDateOnly(value) {
     if(typeof value !== "string"){
@@ -436,6 +450,32 @@ app.delete("/favorites/:equipmentId",async(req,res)=>{
 })
 
 // Bookings
+app.get("/bookings",async(req,res)=>{
+  const ownerId = String(req.query.ownerId || "").trim();
+
+  if(!ownerId){
+    return res.status(400).send({message:"ownerId is required."});
+  }
+
+  try{
+    const bookings = await bookingsCollection
+      .find({ ownerId })
+      .sort({ createdAt: -1, _id: -1 })
+      .toArray();
+
+    res.send(
+      bookings.map((booking)=>({
+        ...booking,
+        id: String(booking._id),
+        equipmentId: String(booking.equipmentId),
+      }))
+    );
+  }catch(error){
+    console.error("Failed to fetch bookings:", error);
+    res.status(500).send({message:"Failed to fetch bookings."});
+  }
+})
+
 app.post("/bookings",async(req,res)=>{
   const customerId = String(req.body?.customerId || "").trim();
   const equipmentId = String(req.body?.equipmentId || "").trim();
@@ -502,7 +542,7 @@ app.post("/bookings",async(req,res)=>{
       units: pricing.units,
       unitPrice,
       totalPrice,
-      status: "pending",
+      status: "PENDING",
       createdAt: new Date().toISOString(),
     };
 
@@ -518,6 +558,48 @@ app.post("/bookings",async(req,res)=>{
   }catch(error){
     console.error("Failed to create booking:", error);
     res.status(500).send({message:"Failed to create booking."});
+  }
+})
+
+app.put("/bookings/:id/status",async(req,res)=>{
+  const id = String(req.params.id || "").trim();
+  const status = String(req.body?.status || "").trim().toUpperCase();
+  const ownerId = String(req.body?.ownerId || req.query.ownerId || "").trim();
+
+  if(!ObjectId.isValid(id)){
+    return res.status(400).send({message:"Invalid booking id."});
+  }
+
+  if(!RENTAL_STATUSES.includes(status)){
+    return res.status(400).send({message:"Invalid booking status."});
+  }
+
+  try{
+    const filter = { _id: new ObjectId(id) };
+    if(ownerId){
+      filter.ownerId = ownerId;
+    }
+
+    const result = await bookingsCollection.updateOne(filter, {
+      $set: {
+        status,
+        updatedAt: new Date().toISOString(),
+      },
+    });
+
+    if(result.matchedCount === 0){
+      return res.status(404).send({message:"Booking not found."});
+    }
+
+    res.send({
+      acknowledged: result.acknowledged,
+      matchedCount: result.matchedCount,
+      modifiedCount: result.modifiedCount,
+      status,
+    });
+  }catch(error){
+    console.error("Failed to update booking status:", error);
+    res.status(500).send({message:"Failed to update booking status."});
   }
 })
 
