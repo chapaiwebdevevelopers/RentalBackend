@@ -29,6 +29,7 @@ const db = connectedClient.db("rentaldb");
 const equipmentsCollection = db.collection("equipments");
 const favoritesCollection = db.collection("favorites");
 const bookingsCollection = db.collection("bookings");
+const allUsersCollection =db.collection("user")
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 const RENTAL_TYPES = ["Daily", "Weekly", "Monthly"];
@@ -608,8 +609,31 @@ app.put("/bookings/:id/status",async(req,res)=>{
 app.get("/dashboard/owner/profile",(req,res)=>{
 })
 
+app.get("/users",async(req,res)=>{
+  // const query={}
+  const result = await allUsersCollection.find({}).toArray()
+  res.send(result)
+})
 
+app.patch("/userstatus",async(req,res)=>{
+  const {userId,nextStatus} = req.body
+  console.log(userId,nextStatus)
+  const result = await allUsersCollection.updateOne({_id:new ObjectId(userId) },{$set:{
+    status:nextStatus
+    
+  }})
+  console.log(result)
+  res.send(result)
+})
 
+app.patch("/updateroles", async(req,res)=>{
+  const {userId,nextRole} = req.body
+  console.log(userId,nextRole)
+   const result = await allUsersCollection.updateOne({_id:new ObjectId(userId) },{$set:{
+    role:nextRole
+  }})
+  res.send(result)
+})
 
 
 
