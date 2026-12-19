@@ -538,54 +538,51 @@ app.delete('/equipments/:id', verifyToken, verifyOwnerOrAdmin, async (req, res) 
   }
 });
 
-// Favorites
-app.get("/favorites/status",async(req,res)=>{
-  const userId = String(req.query.userId || "").trim();
-  const equipmentId = String(req.query.equipmentId || "").trim();
+// ---------------------------------------------------------------------------
+// Favorites (customer only, scoped to the JWT user)
+// ---------------------------------------------------------------------------
 
-  if(!userId){
-    return res.status(400).send({message:"userId is required."});
-  }
-  if(!ObjectId.isValid(equipmentId)){
-    return res.status(400).send({message:"Invalid equipment id."});
+app.get('/favorites/status', verifyToken, verifyRenter, async (req, res) => {
+  const userId = req.user.id;
+  const equipmentId = String(req.query.equipmentId || '').trim();
+
+  if (!ObjectId.isValid(equipmentId)) {
+    return res.status(400).send({ message: 'Invalid equipment id.' });
   }
 
-  try{
+  try {
     const favorite = await favoritesCollection.findOne({
       userId,
       equipmentId: new ObjectId(equipmentId),
     });
     res.send({ favorited: Boolean(favorite) });
-  }catch(error){
-    console.error("Failed to check favorite:", error);
-    res.status(500).send({message:"Failed to check favorite."});
+  } catch (error) {
+    console.error('Failed to check favorite:', error);
+    res.status(500).send({ message: 'Failed to check favorite.' });
   }
-})
+});
 
-app.get("/favorites",async(req,res)=>{
-  const userId = String(req.query.userId || "").trim();
-
-  if(!userId){
-    return res.status(400).send({message:"userId is required."});
-  }
-
-  try{
-    const favorites = await favoritesCollection.aggregate([
-      { $match: { userId } },
-      { $sort: { createdAt: -1, _id: -1 } },
-      {
-        $lookup: {
-          from: "equipments",
-          localField: "equipmentId",
-          foreignField: "_id",
-          as: "equipment",
+app.get('/favorites', verifyToken, verifyRenter, async (req, res) => {
+  const userId = req.user.id;
+  try {
+    const favorites = await favoritesCollection
+      .aggregate([
+        { $match: { userId } },
+        { $sort: { createdAt: -1, _id: -1 } },
+        {
+          $lookup: {
+            from: 'equipments',
+            localField: 'equipmentId',
+            foreignField: '_id',
+            as: 'equipment',
+          },
         },
-      },
-      { $unwind: { path: "$equipment", preserveNullAndEmptyArrays: true } },
-    ]).toArray();
+        { $unwind: { path: '$equipment', preserveNullAndEmptyArrays: true } },
+      ])
+      .toArray();
 
     res.send(
-      favorites.map((favorite)=>({
+      favorites.map((favorite) => ({
         ...favorite,
         equipment: favorite.equipment
           ? {
@@ -595,31 +592,25 @@ app.get("/favorites",async(req,res)=>{
           : null,
       }))
     );
-  }catch(error){
-    console.error("Failed to fetch favorites:", error);
-    res.status(500).send({message:"Failed to fetch favorites."});
+  } catch (error) {
+    console.error('Failed to fetch favorites:', error);
+    res.status(500).send({ message: 'Failed to fetch favorites.' });
   }
-})
+});
 
-app.post("/favorites",async(req,res)=>{
-  const userId = String(req.body?.userId || "").trim();
-  const equipmentId = String(req.body?.equipmentId || "").trim();
+app.post('/favorites', verifyToken, verifyRenter, async (req, res) => {
+  const userId = req.user.id;
+  const equipmentId = String(req.body?.equipmentId || '').trim();
 
-  if(!userId){
-    return res.status(400).send({message:"userId is required."});
-  }
-  if(!ObjectId.isValid(equipmentId)){
-    return res.status(400).send({message:"Invalid equipment id."});
+  if (!ObjectId.isValid(equipmentId)) {
+    return res.status(400).send({ message: 'Invalid equipment id.' });
   }
 
-  try{
+  try {
     const equipmentObjectId = new ObjectId(equipmentId);
-    const equipment = await equipmentsCollection.findOne({
-      _id: equipmentObjectId,
-    });
-
-    if(!equipment){
-      return res.status(404).send({message:"Equipment not found."});
+    const equipment = await equipmentsCollection.findOne({ _id: equipmentObjectId });
+    if (!equipment) {
+      return res.status(404).send({ message: 'Equipment not found.' });
     }
 
     await favoritesCollection.updateOne(
@@ -635,116 +626,315 @@ app.post("/favorites",async(req,res)=>{
     );
 
     res.status(201).send({ favorited: true });
-  }catch(error){
-    console.error("Failed to add favorite:", error);
-    res.status(500).send({message:"Failed to save favorite."});
+  } catch (error) {
+    console.error('Failed to add favorite:', error);
+    res.status(500).send({ message: 'Failed to save favorite.' });
   }
-})
+});
 
-app.delete("/favorites/:equipmentId",async(req,res)=>{
-  const userId = String(req.query.userId || "").trim();
-  const equipmentId = String(req.params.equipmentId || "").trim();
+app.delete('/favorites/:equipmentId', verifyToken, verifyRenter, async (req, res) => {
+  const userId = req.user.id;
+  const equipmentId = String(req.params.equipmentId || '').trim();
 
-  if(!userId){
-    return res.status(400).send({message:"userId is required."});
-  }
-  if(!ObjectId.isValid(equipmentId)){
-    return res.status(400).send({message:"Invalid equipment id."});
+  if (!ObjectId.isValid(equipmentId)) {
+    return res.status(400).send({ message: 'Invalid equipment id.' });
   }
 
-  try{
+  try {
     const result = await favoritesCollection.deleteOne({
       userId,
       equipmentId: new ObjectId(equipmentId),
     });
     res.send({ favorited: false, deletedCount: result.deletedCount });
-  }catch(error){
-    console.error("Failed to remove favorite:", error);
-    res.status(500).send({message:"Failed to remove favorite."});
+  } catch (error) {
+    console.error('Failed to remove favorite:', error);
+    res.status(500).send({ message: 'Failed to remove favorite.' });
   }
-})
+});
 
+// ---------------------------------------------------------------------------
 // Bookings
-app.get("/bookings",async(req,res)=>{
-  const ownerId = String(req.query.ownerId || "").trim();
+// ---------------------------------------------------------------------------
 
-  if(!ownerId){
-    return res.status(400).send({message:"ownerId is required."});
-  }
-
-  try{
+// All bookings (admin monitoring)
+app.get('/booking', verifyToken, verifyAdmin, async (req, res) => {
+  try {
     const bookings = await bookingsCollection
-      .find({ ownerId })
-      .sort({ createdAt: -1, _id: -1 })
+      .aggregate([
+        { $sort: { createdAt: -1, _id: -1 } },
+        {
+          $lookup: {
+            from: 'user',
+            let: { customerId: '$customerId' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $eq: [{ $toString: '$_id' }, '$$customerId'] },
+                },
+              },
+              { $project: { name: 1, email: 1, image: 1 } },
+            ],
+            as: 'customer',
+          },
+        },
+        {
+          $lookup: {
+            from: 'user',
+            let: { ownerId: '$ownerId' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $eq: [{ $toString: '$_id' }, '$$ownerId'] },
+                },
+              },
+              { $project: { name: 1, email: 1, image: 1 } },
+            ],
+            as: 'owner',
+          },
+        },
+        {
+          $lookup: {
+            from: 'equipments',
+            let: { equipmentId: '$equipmentId' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $eq: [{ $toString: '$_id' }, '$$equipmentId'] },
+                },
+              },
+              { $project: { name: 1, category: 1, imageUrl: 1, location: 1 } },
+            ],
+            as: 'equipment',
+          },
+        },
+        {
+          $addFields: {
+            customer: { $arrayElemAt: ['$customer', 0] },
+            owner: { $arrayElemAt: ['$owner', 0] },
+            equipment: { $arrayElemAt: ['$equipment', 0] },
+          },
+        },
+      ])
       .toArray();
 
     res.send(
-      bookings.map((booking)=>({
+      bookings.map((booking) => ({
         ...booking,
         id: String(booking._id),
-        equipmentId: String(booking.equipmentId),
+        equipmentId: String(booking.equipmentId ?? ''),
+        equipmentName:
+          booking.equipmentName || booking.equipment?.name || 'Untitled equipment',
+        customerName: booking.customer?.name || '',
+        customerEmail: booking.customer?.email || '',
+        ownerName: booking.owner?.name || '',
+        ownerEmail: booking.owner?.email || '',
+        quantity: Number(booking.quantity ?? 1),
+        paymentStatus: String(booking.paymentStatus || (booking.paidAt ? 'PAID' : 'PENDING')).toUpperCase(),
       }))
     );
-  }catch(error){
-    console.error("Failed to fetch bookings:", error);
-    res.status(500).send({message:"Failed to fetch bookings."});
+  } catch (error) {
+    console.error('Failed to fetch bookings:', error);
+    res.status(500).send({ message: 'Failed to fetch bookings.' });
   }
-})
+});
 
-app.post("/bookings",async(req,res)=>{
-  const customerId = String(req.body?.customerId || "").trim();
-  const equipmentId = String(req.body?.equipmentId || "").trim();
-  const startDate = String(req.body?.startDate || "").trim();
-  const endDate = String(req.body?.endDate || "").trim();
+// Customer's own bookings
+app.get('/bookings/customer', verifyToken, verifyRenter, async (req, res) => {
+  try {
+    const bookings = await bookingsCollection
+      .aggregate([
+        { $match: { customerId: req.user.id } },
+        { $sort: { createdAt: -1, _id: -1 } },
+        {
+          $lookup: {
+            from: 'equipments',
+            let: { equipmentId: '$equipmentId' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $eq: [{ $toString: '$_id' }, '$$equipmentId'] },
+                },
+              },
+              {
+                $project: {
+                  name: 1,
+                  category: 1,
+                  imageUrl: 1,
+                  location: 1,
+                  rentalType: 1,
+                  rentalPrice: 1,
+                },
+              },
+            ],
+            as: 'equipment',
+          },
+        },
+        { $unwind: { path: '$equipment', preserveNullAndEmptyArrays: true } },
+      ])
+      .toArray();
 
-  if(!customerId){
-    return res.status(400).send({message:"customerId is required."});
+    res.send(
+      bookings.map((booking) => ({
+        ...booking,
+        id: String(booking._id),
+        equipmentId: String(booking.equipmentId ?? ''),
+        equipmentName:
+          booking.equipmentName || booking.equipment?.name || 'Untitled equipment',
+        equipment: booking.equipment
+          ? { ...booking.equipment, id: String(booking.equipment._id) }
+          : null,
+        quantity: Number(booking.quantity ?? 1),
+        paymentStatus: String(booking.paymentStatus || (booking.paidAt ? 'PAID' : 'PENDING')).toUpperCase(),
+      }))
+    );
+  } catch (error) {
+    console.error('Failed to fetch customer bookings:', error);
+    res.status(500).send({ message: 'Failed to fetch your bookings.' });
   }
-  if(!ObjectId.isValid(equipmentId)){
-    return res.status(400).send({message:"Invalid equipment id."});
+});
+
+// Owner's equipment bookings
+app.get('/bookings', verifyToken, verifyOwner, async (req, res) => {
+  try {
+    const bookings = await bookingsCollection
+      .aggregate([
+        { $match: { ownerId: req.user.id } },
+        { $sort: { createdAt: -1, _id: -1 } },
+        {
+          $lookup: {
+            from: 'user',
+            let: { customerId: '$customerId' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $eq: [{ $toString: '$_id' }, '$$customerId'] },
+                },
+              },
+              { $project: { name: 1, email: 1, image: 1 } },
+            ],
+            as: 'customer',
+          },
+        },
+        {
+          $lookup: {
+            from: 'equipments',
+            let: { equipmentId: '$equipmentId' },
+            pipeline: [
+              {
+                $match: {
+                  $expr: { $eq: [{ $toString: '$_id' }, '$$equipmentId'] },
+                },
+              },
+              { $project: { name: 1, category: 1, imageUrl: 1, location: 1 } },
+            ],
+            as: 'equipment',
+          },
+        },
+        {
+          $addFields: {
+            customer: { $arrayElemAt: ['$customer', 0] },
+            equipment: { $arrayElemAt: ['$equipment', 0] },
+          },
+        },
+      ])
+      .toArray();
+
+    res.send(
+      bookings.map((booking) => ({
+        ...booking,
+        id: String(booking._id),
+        equipmentId: String(booking.equipmentId ?? ''),
+        equipmentName:
+          booking.equipmentName || booking.equipment?.name || 'Untitled equipment',
+        customerName: booking.customer?.name || '',
+        customerEmail: booking.customer?.email || '',
+        quantity: Number(booking.quantity ?? 1),
+        paymentStatus: String(booking.paymentStatus || (booking.paidAt ? 'PAID' : 'PENDING')).toUpperCase(),
+      }))
+    );
+  } catch (error) {
+    console.error('Failed to fetch bookings:', error);
+    res.status(500).send({ message: 'Failed to fetch bookings.' });
+  }
+});
+
+app.post('/bookings', verifyToken, verifyRenter, async (req, res) => {
+  const customerId = req.user.id;
+  const equipmentId = String(req.body?.equipmentId || '').trim();
+  const startDate = String(req.body?.startDate || '').trim();
+  const endDate = String(req.body?.endDate || '').trim();
+  const contactNumber = String(req.body?.contactNumber || '').trim();
+  const deliveryAddress = String(req.body?.deliveryAddress || '').trim();
+  const additionalNotes = String(req.body?.additionalNotes || req.body?.notes || '').trim();
+  const quantityRaw = req.body?.quantity ?? 1;
+  const quantity = Number(quantityRaw);
+
+  if (!ObjectId.isValid(equipmentId)) {
+    return res.status(400).send({ message: 'Invalid equipment id.' });
+  }
+  if (!Number.isInteger(quantity) || quantity < 1) {
+    return res.status(400).send({ message: 'Quantity must be at least 1.' });
+  }
+  if (!contactNumber || contactNumber.length < 5) {
+    return res.status(400).send({ message: 'A valid contact number is required.' });
+  }
+  if (!deliveryAddress) {
+    return res.status(400).send({ message: 'Delivery address is required.' });
   }
 
-  try{
+  try {
     const equipmentObjectId = new ObjectId(equipmentId);
-    const equipment = await equipmentsCollection.findOne({
-      _id: equipmentObjectId,
-    });
-
-    if(!equipment){
-      return res.status(404).send({message:"Equipment not found."});
+    const equipment = await equipmentsCollection.findOne({ _id: equipmentObjectId });
+    if (!equipment) {
+      return res.status(404).send({ message: 'Equipment not found.' });
     }
 
-    if(!RENTAL_TYPES.includes(equipment.rentalType)){
-      return res.status(400).send({message:"Unsupported rental type."});
+    if (!RENTAL_TYPES.includes(equipment.rentalType)) {
+      return res.status(400).send({ message: 'Unsupported rental type.' });
     }
 
-    if(
-      equipment.status === "Rented" ||
-      equipment.status === "Maintenance" ||
+    if (
+      !['Approved', 'Available'].includes(equipment.status) ||
       Number(equipment.availableQuantity) <= 0
-    ){
+    ) {
       return res.status(409).send({
-        message: "This equipment is not currently available for booking.",
+        message: 'This equipment is not currently available for booking.',
       });
     }
 
-    const pricing = getBookingUnits(
-      equipment.rentalType,
-      startDate,
-      endDate
-    );
+    if (Number(equipment.availableQuantity) < quantity) {
+      return res.status(409).send({
+        message: `Only ${equipment.availableQuantity} unit(s) are available for this equipment.`,
+      });
+    }
 
-    if(pricing.error){
-      return res.status(400).send({message:pricing.error});
+    const pricing = getBookingUnits(equipment.rentalType, startDate, endDate);
+    if (pricing.error) {
+      return res.status(400).send({ message: pricing.error });
     }
 
     const unitPrice = Number(equipment.rentalPrice);
-    if(!Number.isFinite(unitPrice) || unitPrice < 0){
-      return res.status(400).send({message:"Invalid equipment rental price."});
+    if (!Number.isFinite(unitPrice) || unitPrice < 0) {
+      return res.status(400).send({ message: 'Invalid equipment rental price.' });
     }
 
-    const totalPrice =
-      Math.round(unitPrice * pricing.units * 100) / 100;
+    const totalPrice = roundCurrency(unitPrice * pricing.units * quantity);
+
+    // Reserve stock for this pending booking.
+    const stockUpdate = await equipmentsCollection.updateOne(
+      {
+        _id: equipmentObjectId,
+        availableQuantity: { $gte: quantity },
+        status: { $in: ['Approved', 'Available'] },
+      },
+      { $inc: { availableQuantity: -quantity } }
+    );
+
+    if (stockUpdate.modifiedCount !== 1) {
+      return res.status(409).send({
+        message: 'This equipment is no longer available in the requested quantity.',
+      });
+    }
 
     const booking = {
       equipmentId: equipmentObjectId,
@@ -755,44 +945,82 @@ app.post("/bookings",async(req,res)=>{
       startDate,
       endDate,
       units: pricing.units,
+      quantity,
       unitPrice,
       totalPrice,
-      status: "PENDING",
+      contactNumber,
+      deliveryAddress,
+      additionalNotes,
+      status: 'PENDING',
+      paymentStatus: 'PENDING',
       createdAt: new Date().toISOString(),
     };
 
-    const result = await bookingsCollection.insertOne(booking);
-    res.status(201).send({
-      ...result,
-      booking: {
-        ...booking,
-        id: String(result.insertedId),
-        equipmentId,
-      },
-    });
-  }catch(error){
-    console.error("Failed to create booking:", error);
-    res.status(500).send({message:"Failed to create booking."});
+    try {
+      const result = await bookingsCollection.insertOne(booking);
+      return res.status(201).send({
+        ...result,
+        booking: {
+          ...booking,
+          id: String(result.insertedId),
+          equipmentId,
+        },
+      });
+    } catch (insertError) {
+      // Restore stock if the booking insert failed.
+      await equipmentsCollection.updateOne(
+        { _id: equipmentObjectId },
+        { $inc: { availableQuantity: quantity } }
+      );
+      throw insertError;
+    }
+  } catch (error) {
+    console.error('Failed to create booking:', error);
+    res.status(500).send({ message: 'Failed to create booking.' });
   }
-})
+});
 
-app.put("/bookings/:id/status",async(req,res)=>{
-  const id = String(req.params.id || "").trim();
-  const status = String(req.body?.status || "").trim().toUpperCase();
-  const ownerId = String(req.body?.ownerId || req.query.ownerId || "").trim();
+app.put('/bookings/:id/status', verifyToken, async (req, res) => {
+  const id = String(req.params.id || '').trim();
+  const status = String(req.body?.status || '').trim().toUpperCase();
 
-  if(!ObjectId.isValid(id)){
-    return res.status(400).send({message:"Invalid booking id."});
+  if (!ObjectId.isValid(id)) {
+    return res.status(400).send({ message: 'Invalid booking id.' });
+  }
+  if (!RENTAL_STATUSES.includes(status)) {
+    return res.status(400).send({ message: 'Invalid booking status.' });
   }
 
-  if(!RENTAL_STATUSES.includes(status)){
-    return res.status(400).send({message:"Invalid booking status."});
-  }
-
-  try{
+  try {
     const filter = { _id: new ObjectId(id) };
-    if(ownerId){
-      filter.ownerId = ownerId;
+    if (req.user.role === 'owner') {
+      filter.ownerId = req.user.id;
+    } else if (req.user.role === 'customer') {
+      // Customers may only cancel their own pending bookings.
+      filter.customerId = req.user.id;
+      filter.status = 'PENDING';
+      if (status !== 'CANCELLED') {
+        return res.status(403).send({ message: 'Customers can only cancel pending bookings.' });
+      }
+    } else if (req.user.role !== 'admin') {
+      return res.status(403).send({ message: 'You do not have permission to update bookings.' });
+    }
+
+    const existing = await bookingsCollection.findOne({ _id: new ObjectId(id) });
+    if (!existing) {
+      return res.status(404).send({ message: 'Booking not found.' });
+    }
+
+    // Restore reserved stock when a booking is cancelled/rejected.
+    const releasingStatuses = ['CANCELLED', 'REJECTED'];
+    if (releasingStatuses.includes(status) && !releasingStatuses.includes(existing.status)) {
+      const quantity = Number(existing.quantity ?? 1);
+      if (existing.equipmentId && ObjectId.isValid(String(existing.equipmentId))) {
+        await equipmentsCollection.updateOne(
+          { _id: new ObjectId(String(existing.equipmentId)) },
+          { $inc: { availableQuantity: quantity } }
+        );
+      }
     }
 
     const result = await bookingsCollection.updateOne(filter, {
@@ -802,8 +1030,8 @@ app.put("/bookings/:id/status",async(req,res)=>{
       },
     });
 
-    if(result.matchedCount === 0){
-      return res.status(404).send({message:"Booking not found."});
+    if (result.matchedCount === 0) {
+      return res.status(404).send({ message: 'Booking not found or not permitted.' });
     }
 
     res.send({
@@ -812,11 +1040,11 @@ app.put("/bookings/:id/status",async(req,res)=>{
       modifiedCount: result.modifiedCount,
       status,
     });
-  }catch(error){
-    console.error("Failed to update booking status:", error);
-    res.status(500).send({message:"Failed to update booking status."});
+  } catch (error) {
+    console.error('Failed to update booking status:', error);
+    res.status(500).send({ message: 'Failed to update booking status.' });
   }
-})
+});
 
 // Profile Views
 
