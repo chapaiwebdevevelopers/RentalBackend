@@ -352,7 +352,7 @@ app.get("/favorites",async(req,res)=>{
   const userId = String(req.query.userId || "").trim();
 
   if(!userId){
-    return res.status(400).send({message:"userId is required."});
+    return res.status(400).send({message:"userId is requireds."});
   }
 
   try{
