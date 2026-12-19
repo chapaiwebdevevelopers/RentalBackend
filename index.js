@@ -1,328 +1,542 @@
 import express from 'express';
 import { MongoClient, ObjectId } from 'mongodb';
 import cors from 'cors';
-import 'dotenv/config'
+import jwt from 'jsonwebtoken';
+import 'dotenv/config';
 
 const app = express();
 const port = process.env.PORT || 5000;
 
-//Middleware
-app.use(express.json())
-app.use(cors())
+// Middleware
+app.use(express.json({ limit: '2mb' }));
+app.use(cors());
 
-
-// connect to MongoDB
-const client = new MongoClient(`mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASSWORD}@cluster0.qaupbfi.mongodb.net`);
+// Connect to MongoDB using environment credentials
+const mongoUri =
+  process.env.MONGODB_URI ||
+  `mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASSWORD}@${process.env.DB_HOST || 'cluster0.qaupbfi.mongodb.net'}`;
+const client = new MongoClient(mongoUri);
 
 export async function connectToMongoDB() {
   try {
     await client.connect();
-    console.log("You successfully connected to MongoDB!");
+    console.log('You successfully connected to MongoDB!');
     return client;
   } catch (err) {
     console.dir(err);
+    throw err;
   }
 }
 
-const connectedClient= await connectToMongoDB();
-const db = connectedClient.db("rentaldb");
-const equipmentsCollection = db.collection("equipments");
-const favoritesCollection = db.collection("favorites");
-const bookingsCollection = db.collection("bookings");
-const allUsersCollection =db.collection("user")
+const connectedClient = await connectToMongoDB();
+const db = connectedClient.db(process.env.MONGODB_DB || 'rentaldb');
+const equipmentsCollection = db.collection('equipments');
+const favoritesCollection = db.collection('favorites');
+const bookingsCollection = db.collection('bookings');
+const allUsersCollection = db.collection('user');
+const paymentsCollection = db.collection('payments');
+
+const JWT_SECRET = process.env.JWT_SECRET || '';
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
-const RENTAL_TYPES = ["Daily", "Weekly", "Monthly"];
+const RENTAL_TYPES = ['Daily', 'Weekly', 'Monthly'];
+const ROLES = ['customer', 'owner', 'admin'];
+const EQUIPMENT_STATUSES = [
+  'Pending',
+  'Approved',
+  'Available',
+  'Rented',
+  'Maintenance',
+  'Rejected',
+];
+const PUBLIC_EQUIPMENT_STATUSES = ['Approved', 'Available', 'Rented', 'Maintenance'];
 const RENTAL_STATUSES = [
-    "PENDING",
-    "CONFIRMED",
-    "READY_FOR_PICKUP",
-    "DELIVERED",
-    "ACTIVE",
-    "RETURN_REQUESTED",
-    "RETURNED",
-    "COMPLETED",
-    "CANCELLED",
-    "REJECTED",
-    "OVERDUE",
-    "DISPUTED",
+  'PENDING',
+  'CONFIRMED',
+  'READY_FOR_PICKUP',
+  'DELIVERED',
+  'ACTIVE',
+  'RETURN_REQUESTED',
+  'RETURNED',
+  'COMPLETED',
+  'CANCELLED',
+  'REJECTED',
+  'OVERDUE',
+  'DISPUTED',
 ];
 
+// ---------------------------------------------------------------------------
+// JWT + Role-based access control middlewares
+// ---------------------------------------------------------------------------
+
+export function verifyToken(req, res, next) {
+  if (!JWT_SECRET) {
+    return res.status(500).send({ message: 'Server authentication is not configured.' });
+  }
+
+  const header = req.headers.authorization || '';
+  const token = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+
+  if (!token) {
+    return res.status(401).send({ message: 'Authentication required.' });
+  }
+
+  try {
+    const decoded = jwt.verify(token, JWT_SECRET);
+    if (!decoded || typeof decoded !== 'object' || !decoded.sub) {
+      throw new Error('Invalid token payload');
+    }
+
+    req.user = {
+      id: String(decoded.sub),
+      role: ROLES.includes(String(decoded.role)) ? String(decoded.role) : 'customer',
+      email: typeof decoded.email === 'string' ? decoded.email : '',
+      name: typeof decoded.name === 'string' ? decoded.name : '',
+    };
+    return next();
+  } catch {
+    return res.status(401).send({ message: 'Invalid or expired access token.' });
+  }
+}
+
+function requireRole(...allowedRoles) {
+  return (req, res, next) => {
+    if (!req.user) {
+      return res.status(401).send({ message: 'Authentication required.' });
+    }
+    if (!allowedRoles.includes(req.user.role)) {
+      return res.status(403).send({ message: 'You do not have permission to perform this action.' });
+    }
+    return next();
+  };
+}
+
+export const verifyRenter = requireRole('customer');
+export const verifyOwner = requireRole('owner');
+export const verifyAdmin = requireRole('admin');
+
+function verifyOwnerOrAdmin(req, res, next) {
+  if (!req.user) {
+    return res.status(401).send({ message: 'Authentication required.' });
+  }
+  if (!['owner', 'admin'].includes(req.user.role)) {
+    return res.status(403).send({ message: 'Only equipment owners or admins can perform this action.' });
+  }
+  return next();
+}
+
+// ---------------------------------------------------------------------------
+// Shared helpers
+// ---------------------------------------------------------------------------
+
 function parseDateOnly(value) {
-    if(typeof value !== "string"){
-        return null;
-    }
+  if (typeof value !== 'string') {
+    return null;
+  }
 
-    const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-    if(!match){
-        return null;
-    }
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return null;
+  }
 
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    const day = Number(match[3]);
-    const time = Date.UTC(year, month - 1, day);
-    const date = new Date(time);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const time = Date.UTC(year, month - 1, day);
+  const date = new Date(time);
 
-    if(
-        date.getUTCFullYear() !== year ||
-        date.getUTCMonth() !== month - 1 ||
-        date.getUTCDate() !== day
-    ){
-        return null;
-    }
+  if (
+    date.getUTCFullYear() !== year ||
+    date.getUTCMonth() !== month - 1 ||
+    date.getUTCDate() !== day
+  ) {
+    return null;
+  }
 
-    return time;
+  return time;
 }
 
 function parseMonthOnly(value) {
-    if(typeof value !== "string"){
-        return null;
-    }
+  if (typeof value !== 'string') {
+    return null;
+  }
 
-    const match = /^(\d{4})-(\d{2})$/.exec(value);
-    if(!match){
-        return null;
-    }
+  const match = /^(\d{4})-(\d{2})$/.exec(value);
+  if (!match) {
+    return null;
+  }
 
-    const year = Number(match[1]);
-    const month = Number(match[2]);
-    if(month < 1 || month > 12){
-        return null;
-    }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) {
+    return null;
+  }
 
-    return { year, month };
+  return { year, month };
 }
 
 // Shared pricing rule used by the client booking calendar:
 // - Daily: each calendar day (start and end inclusive) is one unit.
-// - Weekly: calendar days / 7, rounded up (e.g. 8 days = 1.14 -> 2 weeks).
+// - Weekly: calendar days / 7, rounded up.
 // - Monthly: each month from start month to end month inclusive.
 function getBookingUnits(rentalType, startDate, endDate) {
-    if(rentalType === "Monthly"){
-        const start = parseMonthOnly(startDate);
-        const end = parseMonthOnly(endDate);
+  if (rentalType === 'Monthly') {
+    const start = parseMonthOnly(startDate);
+    const end = parseMonthOnly(endDate);
 
-        if(!start || !end){
-            return { error: "Please select valid start and end months." };
-        }
-
-        const months =
-            (end.year - start.year) * 12 + (end.month - start.month) + 1;
-
-        if(months < 1){
-            return { error: "End month must be on or after the start month." };
-        }
-
-        return { units: months };
+    if (!start || !end) {
+      return { error: 'Please select valid start and end months.' };
     }
 
-    const start = parseDateOnly(startDate);
-    const end = parseDateOnly(endDate);
-
-    if(start === null || end === null){
-        return { error: "Please select valid start and end dates." };
+    const months = (end.year - start.year) * 12 + (end.month - start.month) + 1;
+    if (months < 1) {
+      return { error: 'End month must be on or after the start month.' };
     }
 
-    const days = Math.floor((end - start) / DAY_IN_MS) + 1;
+    return { units: months };
+  }
 
-    if(days < 1){
-        return { error: "End date must be on or after the start date." };
-    }
+  const start = parseDateOnly(startDate);
+  const end = parseDateOnly(endDate);
 
-    if(rentalType === "Weekly"){
-        return { units: Math.ceil(days / 7), days };
-    }
+  if (start === null || end === null) {
+    return { error: 'Please select valid start and end dates.' };
+  }
 
-    if(rentalType === "Daily"){
-        return { units: days, days };
-    }
+  const days = Math.floor((end - start) / DAY_IN_MS) + 1;
+  if (days < 1) {
+    return { error: 'End date must be on or after the start date.' };
+  }
 
-    return { error: "Unsupported rental type." };
+  if (rentalType === 'Weekly') {
+    return { units: Math.ceil(days / 7), days };
+  }
+
+  if (rentalType === 'Daily') {
+    return { units: days, days };
+  }
+
+  return { error: 'Unsupported rental type.' };
 }
-
-
-// Call this only when your application terminates
-// export async function disconnectFromMongoDB() {
-//   await client.close();
-// }
-
-app.post("/addequipments",async(req,res)=>{
-    const equipments = {
-        ...req.body,
-        createdAt: req.body?.createdAt || new Date().toISOString(),
-    };
-    console.log(equipments)
-    const result = await equipmentsCollection.insertOne(equipments);
-    console.log(result)
-    res.send(result)
-})
-const PUBLIC_EQUIPMENT_STATUSES = [
-    "Approved",
-    "Available",
-    "Rented",
-    "Maintenance",
-];
 
 function escapeRegex(value) {
-    return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-app.get("/equipments",async(req,res)=>{
-    const query={}
-    if(req.query.ownerId){
-        query.ownerId = {
-      $regex: `^${req.query.ownerId}$`,
-      $options: "i"
+function toIsoDate(value) {
+  if (!value) return '';
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'string') return value;
+  return String(value);
+}
+
+function monthKeyFromDate(dateValue) {
+  const date = dateValue ? new Date(dateValue) : new Date();
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, '0')}`;
+}
+
+function lastMonthKeys(count = 6) {
+  const keys = [];
+  const now = new Date();
+  for (let i = count - 1; i >= 0; i -= 1) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1));
+    keys.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+  }
+  return keys;
+}
+
+function monthLabel(key) {
+  const [year, month] = key.split('-').map(Number);
+  const date = new Date(Date.UTC(year, (month || 1) - 1, 1));
+  return date.toLocaleDateString('en-US', { month: 'short', year: '2-digit', timeZone: 'UTC' });
+}
+
+function isPaidStatus(value) {
+  const status = String(value || '').toLowerCase();
+  return ['paid', 'succeeded', 'complete', 'completed'].includes(status);
+}
+
+function roundCurrency(value) {
+  return Math.round(Number(value || 0) * 100) / 100;
+}
+
+// ---------------------------------------------------------------------------
+// Equipments
+// ---------------------------------------------------------------------------
+
+app.post('/addequipments', verifyToken, verifyOwner, async (req, res) => {
+  try {
+    const payload = req.body || {};
+    const equipments = {
+      ...payload,
+      ownerId: req.user.id,
+      status: 'Pending',
+      createdAt: payload.createdAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
+    const result = await equipmentsCollection.insertOne(equipments);
+    res.send(result);
+  } catch (error) {
+    console.error('Failed to add equipment:', error);
+    res.status(500).send({ message: 'Failed to add equipment.' });
+  }
+});
+
+app.get('/equipments', async (req, res) => {
+  const query = {};
+  try {
+    if (req.query.ownerId) {
+      query.ownerId = String(req.query.ownerId);
     }
 
-    // Public catalog only exposes listings that have been approved.
-    if(req.query.approved === "true"){
-        query.status = { $in: PUBLIC_EQUIPMENT_STATUSES };
+    if (req.query.approved === 'true') {
+      query.status = { $in: PUBLIC_EQUIPMENT_STATUSES };
     }
 
-    if(req.query.status){
-        query.status = String(req.query.status);
+    if (req.query.status) {
+      query.status = String(req.query.status);
     }
 
-    if(req.query.availability){
-        const availability = String(req.query.availability);
-        if(!["Available", "Rented", "Maintenance"].includes(availability)){
-            return res.status(400).send({message:"Invalid availability filter."});
-        }
-        if(availability === "Available"){
-            query.status = { $in: ["Approved", "Available"] };
-            query.availableQuantity = { $gt: 0 };
-        }else{
-            query.status = availability;
-        }
+    if (req.query.availability) {
+      const availability = String(req.query.availability);
+      if (!['Available', 'Rented', 'Maintenance'].includes(availability)) {
+        return res.status(400).send({ message: 'Invalid availability filter.' });
+      }
+      if (availability === 'Available') {
+        query.status = { $in: ['Approved', 'Available'] };
+        query.availableQuantity = { $gt: 0 };
+      } else {
+        query.status = availability;
+      }
     }
 
-    if(req.query.category){
-        query.category = String(req.query.category);
+    if (req.query.category) {
+      query.category = String(req.query.category);
     }
 
-    if(req.query.rentalType){
-        query.rentalType = String(req.query.rentalType);
+    if (req.query.rentalType) {
+      query.rentalType = String(req.query.rentalType);
     }
 
-    if(req.query.search){
-        const search = escapeRegex(String(req.query.search).trim());
-        if(search){
-            query.$or = [
-                { name: { $regex: search, $options: "i" } },
-                { location: { $regex: search, $options: "i" } },
-            ];
-        }
+    if (req.query.search) {
+      const search = escapeRegex(String(req.query.search).trim());
+      if (search) {
+        query.$or = [
+          { name: { $regex: search, $options: 'i' } },
+          { location: { $regex: search, $options: 'i' } },
+          { category: { $regex: search, $options: 'i' } },
+        ];
+      }
     }
 
-    // Price range filter
     const minPriceRaw = req.query.minPrice;
     const maxPriceRaw = req.query.maxPrice;
-    const hasMinPrice =
-        minPriceRaw !== undefined && String(minPriceRaw).trim() !== "";
-    const hasMaxPrice =
-        maxPriceRaw !== undefined && String(maxPriceRaw).trim() !== "";
+    const hasMinPrice = minPriceRaw !== undefined && String(minPriceRaw).trim() !== '';
+    const hasMaxPrice = maxPriceRaw !== undefined && String(maxPriceRaw).trim() !== '';
 
-    if(hasMinPrice || hasMaxPrice){
-        const minPrice = hasMinPrice ? Number(minPriceRaw) : undefined;
-        const maxPrice = hasMaxPrice ? Number(maxPriceRaw) : undefined;
+    if (hasMinPrice || hasMaxPrice) {
+      const minPrice = hasMinPrice ? Number(minPriceRaw) : undefined;
+      const maxPrice = hasMaxPrice ? Number(maxPriceRaw) : undefined;
 
-        if(
-            (minPrice !== undefined && (!Number.isFinite(minPrice) || minPrice < 0)) ||
-            (maxPrice !== undefined && (!Number.isFinite(maxPrice) || maxPrice < 0))
-        ){
-            return res.status(400).send({ message: "Invalid price range." });
-        }
+      if (
+        (minPrice !== undefined && (!Number.isFinite(minPrice) || minPrice < 0)) ||
+        (maxPrice !== undefined && (!Number.isFinite(maxPrice) || maxPrice < 0))
+      ) {
+        return res.status(400).send({ message: 'Invalid price range.' });
+      }
 
-        if(
-            minPrice !== undefined &&
-            maxPrice !== undefined &&
-            minPrice > maxPrice
-        ){
-            return res.status(400).send({
-                message: "Minimum price cannot be greater than maximum price.",
-            });
-        }
+      if (minPrice !== undefined && maxPrice !== undefined && minPrice > maxPrice) {
+        return res.status(400).send({
+          message: 'Minimum price cannot be greater than maximum price.',
+        });
+      }
 
-        query.rentalPrice = {};
-        if(minPrice !== undefined) query.rentalPrice.$gte = minPrice;
-        if(maxPrice !== undefined) query.rentalPrice.$lte = maxPrice;
+      query.rentalPrice = {};
+      if (minPrice !== undefined) query.rentalPrice.$gte = minPrice;
+      if (maxPrice !== undefined) query.rentalPrice.$lte = maxPrice;
     }
 
-    // Sorting
-    const sortKey = String(req.query.sort || "").trim().toLowerCase();
+    const sortKey = String(req.query.sort || '').trim().toLowerCase();
     let sort;
-    switch(sortKey){
-        case "":
-        case "recent":
-        case "newest":
-            sort = { createdAt: -1, _id: -1 };
-            break;
-        case "price-asc":
-        case "price-low-high":
-            sort = { rentalPrice: 1, _id: -1 };
-            break;
-        case "price-desc":
-        case "price-high-low":
-            sort = { rentalPrice: -1, _id: -1 };
-            break;
-        default:
-            return res.status(400).send({ message: "Invalid sort option." });
+    switch (sortKey) {
+      case '':
+      case 'recent':
+      case 'newest':
+        sort = { createdAt: -1, _id: -1 };
+        break;
+      case 'price-asc':
+      case 'price-low-high':
+        sort = { rentalPrice: 1, _id: -1 };
+        break;
+      case 'price-desc':
+      case 'price-high-low':
+        sort = { rentalPrice: -1, _id: -1 };
+        break;
+      default:
+        return res.status(400).send({ message: 'Invalid sort option.' });
     }
 
-    try{
-        const result = await equipmentsCollection.find(query).sort(sort).toArray();
-        res.send(result);
-    }catch(error){
-        console.error("Failed to fetch equipments:", error);
-        res.status(500).send({ message: "Failed to fetch equipments." });
+    const total = await equipmentsCollection.countDocuments(query);
+
+    // Optional pagination: only slices when limit/page are provided.
+    const limitParam = Number(req.query.limit);
+    const pageParam = Number(req.query.page);
+    let cursor = equipmentsCollection.find(query).sort(sort);
+    if (Number.isFinite(limitParam) && limitParam > 0) {
+      const page = Number.isFinite(pageParam) && pageParam > 0 ? pageParam : 1;
+      const safeLimit = Math.min(Math.floor(limitParam), 100);
+      cursor = cursor.skip((Math.floor(page) - 1) * safeLimit).limit(safeLimit);
+      res.setHeader('X-Total-Count', String(total));
+      res.setHeader('X-Page', String(Math.floor(page)));
+      res.setHeader('X-Limit', String(safeLimit));
     }
-})
-app.get("/equipments/:id",async(req,res)=>{
-  const id = req.params.id;
-  if(!ObjectId.isValid(id)){
-    return res.status(400).send({message:"Invalid equipment id."})
+
+    const result = await cursor.toArray();
+    res.send(result);
+  } catch (error) {
+    console.error('Failed to fetch equipments:', error);
+    res.status(500).send({ message: 'Failed to fetch equipments.' });
   }
-  try{
+});
+
+app.patch('/equipments', verifyToken, verifyAdmin, async (req, res) => {
+  try {
+    const { equipmentId, nextStatus } = req.body || {};
+    if (!ObjectId.isValid(String(equipmentId || ''))) {
+      return res.status(400).send({ message: 'Invalid equipment id.' });
+    }
+    if (!EQUIPMENT_STATUSES.includes(String(nextStatus))) {
+      return res.status(400).send({ message: 'Invalid equipment status.' });
+    }
+
+    const result = await equipmentsCollection.updateOne(
+      { _id: new ObjectId(equipmentId) },
+      { $set: { status: nextStatus, updatedAt: new Date().toISOString() } }
+    );
+    res.send(result);
+  } catch (error) {
+    console.error('Failed to update equipment status:', error);
+    res.status(500).send({ message: 'Failed to update equipment status.' });
+  }
+});
+
+app.get('/equipments/:id', async (req, res) => {
+  const id = req.params.id;
+  if (!ObjectId.isValid(id)) {
+    return res.status(400).send({ message: 'Invalid equipment id.' });
+  }
+  try {
     const equipment = await equipmentsCollection.findOne({
       _id: new ObjectId(id),
       status: { $in: PUBLIC_EQUIPMENT_STATUSES },
     });
-    if(!equipment){
-      return res.status(404).send({message:"Equipment not found."})
+    if (!equipment) {
+      return res.status(404).send({ message: 'Equipment not found.' });
     }
-    res.send(equipment)
-  }catch(error){
-    console.error("Failed to fetch equipment:",error)
-    res.status(500).send({message:"Failed to fetch equipment."})
-  }
-})
 
-app.put("/equipments/:id",async(req,res)=>{
-  const id = req.params.id;
-  if(!ObjectId.isValid(id)){
-    return res.status(400).send({message:"Invalid equipment id."})
+    let owner = null;
+    if (equipment.ownerId && ObjectId.isValid(String(equipment.ownerId))) {
+      const ownerDoc = await allUsersCollection.findOne(
+        { _id: new ObjectId(String(equipment.ownerId)) },
+        {
+          projection: {
+            name: 1,
+            email: 1,
+            image: 1,
+            phone: 1,
+            phoneNumber: 1,
+            companyName: 1,
+            address: 1,
+            createdAt: 1,
+          },
+        }
+      );
+
+      if (ownerDoc) {
+        owner = {
+          id: String(ownerDoc._id),
+          name: ownerDoc.name || 'Verified Owner',
+          email: ownerDoc.email || '',
+          image: ownerDoc.image || '',
+          phone: ownerDoc.phone || ownerDoc.phoneNumber || '',
+          companyName: ownerDoc.companyName || '',
+          address: ownerDoc.address || '',
+          createdAt: toIsoDate(ownerDoc.createdAt),
+        };
+      }
+    }
+
+    res.send({ ...equipment, owner });
+  } catch (error) {
+    console.error('Failed to fetch equipment:', error);
+    res.status(500).send({ message: 'Failed to fetch equipment.' });
   }
-  const {_id, ...updates} = req.body;
-  try{
+});
+
+app.put('/equipments/:id', verifyToken, verifyOwnerOrAdmin, async (req, res) => {
+  const id = req.params.id;
+  if (!ObjectId.isValid(id)) {
+    return res.status(400).send({ message: 'Invalid equipment id.' });
+  }
+
+  try {
+    const existing = await equipmentsCollection.findOne({ _id: new ObjectId(id) });
+    if (!existing) {
+      return res.status(404).send({ message: 'Equipment not found.' });
+    }
+    if (req.user.role !== 'admin' && String(existing.ownerId) !== req.user.id) {
+      return res.status(403).send({ message: 'You can only update your own equipment.' });
+    }
+
+    const { _id, ownerId, status, ...updates } = req.body || {};
+    const safeUpdates = {
+      ...updates,
+      ownerId: existing.ownerId,
+      updatedAt: new Date().toISOString(),
+    };
+
+    // Owners cannot approve/reject their own listings.
+    if (req.user.role === 'admin' && status !== undefined) {
+      if (!EQUIPMENT_STATUSES.includes(String(status))) {
+        return res.status(400).send({ message: 'Invalid equipment status.' });
+      }
+      safeUpdates.status = status;
+    }
+
     const result = await equipmentsCollection.updateOne(
-      {_id:new ObjectId(id)},
-      {$set:updates}
-    )
-    res.send(result)
-  }catch(error){
-    console.error("Failed to update equipment:",error)
-    res.status(500).send({message:"Failed to update equipment."})
+      { _id: new ObjectId(id) },
+      { $set: safeUpdates }
+    );
+    res.send(result);
+  } catch (error) {
+    console.error('Failed to update equipment:', error);
+    res.status(500).send({ message: 'Failed to update equipment.' });
   }
-})
-app.delete("/equipments/:id",async(req,res)=>{
+});
+
+app.delete('/equipments/:id', verifyToken, verifyOwnerOrAdmin, async (req, res) => {
   const id = req.params.id;
-  console.log(id)
-  const result = await equipmentsCollection.deleteOne({_id:new ObjectId(id)})
-  res.send(result)
-})
+  if (!ObjectId.isValid(id)) {
+    return res.status(400).send({ message: 'Invalid equipment id.' });
+  }
+
+  try {
+    const existing = await equipmentsCollection.findOne({ _id: new ObjectId(id) });
+    if (!existing) {
+      return res.status(404).send({ message: 'Equipment not found.' });
+    }
+    if (req.user.role !== 'admin' && String(existing.ownerId) !== req.user.id) {
+      return res.status(403).send({ message: 'You can only delete your own equipment.' });
+    }
+
+    const result = await equipmentsCollection.deleteOne({ _id: new ObjectId(id) });
+    res.send(result);
+  } catch (error) {
+    console.error('Failed to delete equipment:', error);
+    res.status(500).send({ message: 'Failed to delete equipment.' });
+  }
+});
 
 // Favorites
 app.get("/favorites/status",async(req,res)=>{
