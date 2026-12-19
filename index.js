@@ -1046,45 +1046,299 @@ app.put('/bookings/:id/status', verifyToken, async (req, res) => {
   }
 });
 
-// Profile Views
+// ---------------------------------------------------------------------------
+// Payments (read-only monitoring)
+// ---------------------------------------------------------------------------
 
-app.get("/dashboard/owner/profile",(req,res)=>{
-})
+app.get('/payments', verifyToken, verifyAdmin, async (req, res) => {
+  try {
+    const payments = await paymentsCollection
+      .find({})
+      .sort({ paidAt: -1, _id: -1 })
+      .toArray();
+    res.send(payments.map((payment) => ({ ...payment, id: String(payment._id) })));
+  } catch (error) {
+    console.error('Failed to fetch payments:', error);
+    res.status(500).send({ message: 'Failed to fetch payments.' });
+  }
+});
 
-app.get("/users",async(req,res)=>{
-  // const query={}
-  const result = await allUsersCollection.find({}).toArray()
-  res.send(result)
-})
+// ---------------------------------------------------------------------------
+// Analytics
+// ---------------------------------------------------------------------------
 
-app.patch("/userstatus",async(req,res)=>{
-  const {userId,nextStatus} = req.body
-  console.log(userId,nextStatus)
-  const result = await allUsersCollection.updateOne({_id:new ObjectId(userId) },{$set:{
-    status:nextStatus
-    
-  }})
-  console.log(result)
-  res.send(result)
-})
+function buildMonthlyStats(referenceDocs, dateGetter, valueGetter, keys) {
+  const buckets = new Map(keys.map((key) => [key, { month: key, label: monthLabel(key), count: 0, amount: 0 }]));
+  for (const doc of referenceDocs) {
+    const key = monthKeyFromDate(dateGetter(doc));
+    const bucket = buckets.get(key);
+    if (bucket) {
+      bucket.count += 1;
+      bucket.amount += Number(valueGetter(doc) || 0);
+    }
+  }
+  return keys.map((key) => {
+    const bucket = buckets.get(key);
+    return { ...bucket, amount: roundCurrency(bucket.amount) };
+  });
+}
 
-app.patch("/updateroles", async(req,res)=>{
-  const {userId,nextRole} = req.body
-  console.log(userId,nextRole)
-   const result = await allUsersCollection.updateOne({_id:new ObjectId(userId) },{$set:{
-    role:nextRole
-  }})
-  res.send(result)
-})
+app.get('/analytics/admin', verifyToken, verifyAdmin, async (_req, res) => {
+  try {
+    const [users, equipments, bookings, payments] = await Promise.all([
+      allUsersCollection.find({}).toArray(),
+      equipmentsCollection.find({}).toArray(),
+      bookingsCollection.find({}).toArray(),
+      paymentsCollection.find({}).toArray(),
+    ]);
 
+    const paidPayments = payments.filter((payment) => isPaidStatus(payment.status));
+    const paidBookings = bookings.filter((booking) => isPaidStatus(booking.paymentStatus));
+    const totalRevenue =
+      paidPayments.length > 0
+        ? paidPayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0)
+        : paidBookings.reduce((sum, booking) => sum + Number(booking.totalPrice || 0), 0);
 
+    const keys = lastMonthKeys(6);
+    const monthlyBookingStats = buildMonthlyStats(
+      bookings,
+      (booking) => booking.createdAt,
+      (booking) => (isPaidStatus(booking.paymentStatus) ? booking.totalPrice : 0),
+      keys
+    );
+    const monthlyPaymentStats = buildMonthlyStats(
+      paidPayments.length > 0 ? paidPayments : paidBookings,
+      (doc) => doc.paidAt || doc.createdAt,
+      (doc) => doc.amount ?? doc.totalPrice,
+      keys
+    );
 
+    const roleCounts = { customer: 0, owner: 0, admin: 0 };
+    for (const user of users) {
+      const role = ROLES.includes(user.role) ? user.role : 'customer';
+      roleCounts[role] += 1;
+    }
 
+    const equipmentStatusCounts = {
+      Pending: 0,
+      Approved: 0,
+      Rejected: 0,
+      Other: 0,
+    };
+    for (const equipment of equipments) {
+      if (equipment.status === 'Pending') equipmentStatusCounts.Pending += 1;
+      else if (equipment.status === 'Rejected') equipmentStatusCounts.Rejected += 1;
+      else if (['Approved', 'Available', 'Rented'].includes(equipment.status)) {
+        equipmentStatusCounts.Approved += 1;
+      } else equipmentStatusCounts.Other += 1;
+    }
 
+    const bookingStatusCounts = {};
+    for (const booking of bookings) {
+      const status = String(booking.status || 'PENDING').toUpperCase();
+      bookingStatusCounts[status] = (bookingStatusCounts[status] || 0) + 1;
+    }
 
+    res.send({
+      totals: {
+        totalUsers: users.length,
+        totalEquipment: equipments.length,
+        totalBookings: bookings.length,
+        pendingApprovals: equipments.filter((item) => item.status === 'Pending').length,
+        completedRentals: bookings.filter(
+          (booking) => String(booking.status).toUpperCase() === 'COMPLETED'
+        ).length,
+        totalRevenue: roundCurrency(totalRevenue),
+        totalPayments: payments.length,
+      },
+      roleCounts,
+      equipmentStatusCounts,
+      bookingStatusCounts,
+      monthlyBookings: monthlyBookingStats.map((row) => ({
+        month: row.label,
+        bookings: row.count,
+        revenue: row.amount,
+      })),
+      monthlyRevenue: monthlyPaymentStats.map((row) => ({
+        month: row.label,
+        revenue: row.amount,
+      })),
+    });
+  } catch (error) {
+    console.error('Failed to build admin analytics:', error);
+    res.status(500).send({ message: 'Failed to load admin analytics.' });
+  }
+});
+
+app.get('/analytics/owner', verifyToken, verifyOwner, async (req, res) => {
+  try {
+    const ownerId = req.user.id;
+    const [equipments, bookings, payments] = await Promise.all([
+      equipmentsCollection.find({ ownerId }).toArray(),
+      bookingsCollection.find({ ownerId }).toArray(),
+      paymentsCollection.find({ ownerId }).toArray(),
+    ]);
+
+    const paidPayments = payments.filter((payment) => isPaidStatus(payment.status));
+    const paidBookings = bookings.filter((booking) => isPaidStatus(booking.paymentStatus));
+    const totalEarnings =
+      paidPayments.length > 0
+        ? paidPayments.reduce((sum, payment) => sum + Number(payment.amount || 0), 0)
+        : paidBookings.reduce((sum, booking) => sum + Number(booking.totalPrice || 0), 0);
+
+    const keys = lastMonthKeys(6);
+    const monthlyStats = buildMonthlyStats(
+      paidPayments.length > 0 ? paidPayments : paidBookings,
+      (doc) => doc.paidAt || doc.createdAt,
+      (doc) => doc.amount ?? doc.totalPrice,
+      keys
+    );
+    const monthlyBookingStats = buildMonthlyStats(
+      bookings,
+      (booking) => booking.createdAt,
+      (booking) => (isPaidStatus(booking.paymentStatus) ? booking.totalPrice : 0),
+      keys
+    );
+
+    const bookingStatusCounts = {};
+    for (const booking of bookings) {
+      const status = String(booking.status || 'PENDING').toUpperCase();
+      bookingStatusCounts[status] = (bookingStatusCounts[status] || 0) + 1;
+    }
+
+    res.send({
+      totals: {
+        totalEquipment: equipments.length,
+        approvedEquipment: equipments.filter((item) => item.status === 'Approved' || item.status === 'Available').length,
+        pendingEquipment: equipments.filter((item) => item.status === 'Pending').length,
+        totalBookings: bookings.length,
+        completedRentals: bookings.filter(
+          (booking) => String(booking.status).toUpperCase() === 'COMPLETED'
+        ).length,
+        activeBookings: bookings.filter((booking) =>
+          ['PENDING', 'CONFIRMED', 'READY_FOR_PICKUP', 'DELIVERED', 'ACTIVE'].includes(
+            String(booking.status).toUpperCase()
+          )
+        ).length,
+        totalEarnings: roundCurrency(totalEarnings),
+        totalPayments: payments.length,
+      },
+      bookingStatusCounts,
+      monthlyEarnings: monthlyStats.map((row) => ({
+        month: row.label,
+        earnings: row.amount,
+      })),
+      monthlyBookings: monthlyBookingStats.map((row) => ({
+        month: row.label,
+        bookings: row.count,
+      })),
+    });
+  } catch (error) {
+    console.error('Failed to build owner analytics:', error);
+    res.status(500).send({ message: 'Failed to load owner analytics.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Profile and Users (admin)
+// ---------------------------------------------------------------------------
+
+app.get('/dashboard/owner/profile', verifyToken, verifyOwner, async (req, res) => {
+  try {
+    let profile = null;
+    if (ObjectId.isValid(req.user.id)) {
+      profile = await allUsersCollection.findOne(
+        { _id: new ObjectId(req.user.id) },
+        {
+          projection: {
+            name: 1,
+            email: 1,
+            image: 1,
+            phone: 1,
+            phoneNumber: 1,
+            address: 1,
+            companyName: 1,
+            companyEmail: 1,
+            companyPhone: 1,
+            companyWebsite: 1,
+            companyAddress: 1,
+            companyDescription: 1,
+            role: 1,
+            createdAt: 1,
+          },
+        }
+      );
+    }
+    res.send(profile ? { ...profile, id: String(profile._id) } : req.user);
+  } catch (error) {
+    console.error('Failed to fetch owner profile:', error);
+    res.status(500).send({ message: 'Failed to fetch profile.' });
+  }
+});
+
+app.get('/users', verifyToken, verifyAdmin, async (_req, res) => {
+  try {
+    const result = await allUsersCollection
+      .find({}, { projection: { password: 0 } })
+      .toArray();
+    res.send(result.map((user) => ({ ...user, id: String(user._id) })));
+  } catch (error) {
+    console.error('Failed to fetch users:', error);
+    res.status(500).send({ message: 'Failed to fetch users.' });
+  }
+});
+
+app.patch('/userstatus', verifyToken, verifyAdmin, async (req, res) => {
+  try {
+    const { userId, nextStatus } = req.body || {};
+    if (!ObjectId.isValid(String(userId || ''))) {
+      return res.status(400).send({ message: 'Invalid user id.' });
+    }
+    if (!nextStatus) {
+      return res.status(400).send({ message: 'Status is required.' });
+    }
+    const result = await allUsersCollection.updateOne(
+      { _id: new ObjectId(userId) },
+      { $set: { status: nextStatus, updatedAt: new Date().toISOString() } }
+    );
+    res.send(result);
+  } catch (error) {
+    console.error('Failed to update user status:', error);
+    res.status(500).send({ message: 'Failed to update user status.' });
+  }
+});
+
+app.patch('/updateroles', verifyToken, verifyAdmin, async (req, res) => {
+  try {
+    const { userId, nextRole } = req.body || {};
+    if (!ObjectId.isValid(String(userId || ''))) {
+      return res.status(400).send({ message: 'Invalid user id.' });
+    }
+    if (!ROLES.includes(String(nextRole))) {
+      return res.status(400).send({ message: 'Invalid role.' });
+    }
+    const result = await allUsersCollection.updateOne(
+      { _id: new ObjectId(userId) },
+      { $set: { role: nextRole, updatedAt: new Date().toISOString() } }
+    );
+    res.send(result);
+  } catch (error) {
+    console.error('Failed to update user role:', error);
+    res.status(500).send({ message: 'Failed to update user role.' });
+  }
+});
 
 app.get('/', (req, res) => {
   res.send('Running Express ');
+});
+
+app.use((req, res) => {
+  res.status(404).send({ message: `Route not found: ${req.method} ${req.path}` });
+});
+
+app.use((error, _req, res, _next) => {
+  console.error('Unhandled server error:', error);
+  res.status(500).send({ message: 'Internal server error.' });
 });
 
 app.listen(port, () => {
