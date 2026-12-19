@@ -1,15 +1,17 @@
 # Backend tasks — owner equipment CRUD
 
-The owner dashboard in `../rentalclient` already sends these requests. Right now
-`index.js` only has `POST /addequipments` and the `GET /` health route, so the list,
-edit and delete flows are waiting on you.
+> **Status: completed.** The routes below are implemented in `index.js` with JWT
+> authentication and role checks (owner scoped to own equipment, admin for approvals).
+> See `API.md` for the full API reference.
+
+The owner dashboard in `../rentalclient` already sends these requests.
 
 | Method | Route | Status |
 | --- | --- | --- |
-| POST | `/addequipments` | done |
-| GET | `/equipments?ownerId=<id>` | **to implement** |
-| PUT | `/equipments/:id` | **to implement** |
-| DELETE | `/equipments/:id` | **to implement** |
+| POST | `/addequipments` | done (owner) |
+| GET | `/equipments?ownerId=<id>` | done (public) |
+| PUT | `/equipments/:id` | done (owner/admin) |
+| DELETE | `/equipments/:id` | done (owner/admin) |
 
 Collection: `rentaldb.equipments` (`equipmentsCollection` already exists in `index.js`).
 You will need `ObjectId` from the `mongodb` driver for the `:id` routes.
@@ -162,8 +164,8 @@ Task 1 is done.
 
 ## Done when
 
-- [ ] `GET /equipments?ownerId=…` returns that owner's listings as an array
-- [ ] `PUT /equipments/:id` updates only the provided fields and stamps `updatedAt`
-- [ ] `DELETE /equipments/:id` removes one document
-- [ ] Invalid id → 400, missing document → 404, DB error → 500 on all `:id` routes
-- [ ] Client stubs replaced; add → edit → delete works end to end in the dashboard
+- [x] `GET /equipments?ownerId=…` returns that owner's listings as an array
+- [x] `PUT /equipments/:id` updates only the provided fields and stamps `updatedAt`
+- [x] `DELETE /equipments/:id` removes one document
+- [x] Invalid id → 400, missing document → 404, DB error → 500 on all `:id` routes
+- [x] Client stubs replaced; add → edit → delete works end to end in the dashboard
