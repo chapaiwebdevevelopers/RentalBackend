@@ -300,6 +300,7 @@ app.get("/equipments/:id",async(req,res)=>{
   }
 })
 
+// update the equipement from edit option 
 app.put("/equipments/:id",async(req,res)=>{
   const id = req.params.id;
   if(!ObjectId.isValid(id)){
@@ -324,11 +325,11 @@ app.delete("/equipments/:id",async(req,res)=>{
   res.send(result)
 })
 
-// Favorites
+// Favorites : Checking the Favorite status in single page 
 app.get("/favorites/status",async(req,res)=>{
   const userId = String(req.query.userId || "").trim();
   const equipmentId = String(req.query.equipmentId || "").trim();
-
+  // console.log({userId,equipmentId})
   if(!userId){
     return res.status(400).send({message:"userId is required."});
   }
@@ -348,45 +349,52 @@ app.get("/favorites/status",async(req,res)=>{
   }
 })
 
-app.get("/favorites",async(req,res)=>{
-  const userId = String(req.query.userId || "").trim();
 
-  if(!userId){
-    return res.status(400).send({message:"userId is requireds."});
-  }
+// app.get("/favorites",async(req,res)=>{
+//   const userId = String(req.query.userId || "").trim();
 
-  try{
-    const favorites = await favoritesCollection.aggregate([
-      { $match: { userId } },
-      { $sort: { createdAt: -1, _id: -1 } },
-      {
-        $lookup: {
-          from: "equipments",
-          localField: "equipmentId",
-          foreignField: "_id",
-          as: "equipment",
-        },
-      },
-      { $unwind: { path: "$equipment", preserveNullAndEmptyArrays: true } },
-    ]).toArray();
+//   if(!userId){
+//     return res.status(400).send({message:"userId is requireds."});
+//   }
 
-    res.send(
-      favorites.map((favorite)=>({
-        ...favorite,
-        equipment: favorite.equipment
-          ? {
-              ...favorite.equipment,
-              id: String(favorite.equipment._id),
-            }
-          : null,
-      }))
-    );
-  }catch(error){
-    console.error("Failed to fetch favorites:", error);
-    res.status(500).send({message:"Failed to fetch favorites."});
-  }
+//   try{
+//     const favorites = await favoritesCollection.aggregate([
+//       { $match: { userId } },
+//       { $sort: { createdAt: -1, _id: -1 } },
+//       {
+//         $lookup: {
+//           from: "equipments",   // collection name
+//           localField: "equipmentId",
+//           foreignField: "_id",
+//           as: "equipment",
+//         },
+//       },
+//       { $unwind: { path: "$equipment", preserveNullAndEmptyArrays: true } },
+//     ]).toArray();
+
+//     res.send(
+//       favorites.map((favorite)=>({
+//         ...favorite,
+//         equipment: favorite.equipment
+//           ? {
+//               ...favorite.equipment,
+//               id: String(favorite.equipment._id),
+//             }
+//           : null,
+//       }))
+//     );
+//   }catch(error){
+//     console.error("Failed to fetch favorites:", error);
+//     res.status(500).send({message:"Failed to fetch favorites."});
+//   }
+// })
+
+app.get("/favorites",(req,res)=>{
+  const {data}= req.body
+  
 })
 
+// adding the Favorite equipment
 app.post("/favorites",async(req,res)=>{
   const userId = String(req.body?.userId || "").trim();
   const equipmentId = String(req.body?.equipmentId || "").trim();
@@ -400,6 +408,7 @@ app.post("/favorites",async(req,res)=>{
 
   try{
     const equipmentObjectId = new ObjectId(equipmentId);
+    console.log(equipmentObjectId)
     const equipment = await equipmentsCollection.findOne({
       _id: equipmentObjectId,
     });
@@ -604,10 +613,7 @@ app.put("/bookings/:id/status",async(req,res)=>{
   }
 })
 
-// Profile Views
 
-app.get("/dashboard/owner/profile",(req,res)=>{
-})
 
 app.get("/users",async(req,res)=>{
   // const query={}
