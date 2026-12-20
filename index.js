@@ -460,15 +460,12 @@ app.delete("/favorites/:equipmentId",async(req,res)=>{
 
 // Bookings
 app.get("/bookings",async(req,res)=>{
+  // ownerId is optional: admins omit it to fetch every rental on the platform.
   const ownerId = String(req.query.ownerId || "").trim();
-
-  if(!ownerId){
-    return res.status(400).send({message:"ownerId is required."});
-  }
 
   try{
     const bookings = await bookingsCollection
-      .find({ ownerId })
+      .find(ownerId ? { ownerId } : {})
       .sort({ createdAt: -1, _id: -1 })
       .toArray();
 
