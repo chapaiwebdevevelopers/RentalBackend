@@ -350,49 +350,48 @@ app.get("/favorites/status",async(req,res)=>{
 })
 
 
-// app.get("/favorites",async(req,res)=>{
-//   const userId = String(req.query.userId || "").trim();
+// Get all the information of Favorite by userId and then findout the information of equipment 
 
-//   if(!userId){
-//     return res.status(400).send({message:"userId is requireds."});
-//   }
+app.get("/favorites",async(req,res)=>{
+  const userId = String(req.query.userId || "").trim();
 
-//   try{
-//     const favorites = await favoritesCollection.aggregate([
-//       { $match: { userId } },
-//       { $sort: { createdAt: -1, _id: -1 } },
-//       {
-//         $lookup: {
-//           from: "equipments",   // collection name
-//           localField: "equipmentId",
-//           foreignField: "_id",
-//           as: "equipment",
-//         },
-//       },
-//       { $unwind: { path: "$equipment", preserveNullAndEmptyArrays: true } },
-//     ]).toArray();
+  if(!userId){
+    return res.status(400).send({message:"userId is requireds."});
+  }
 
-//     res.send(
-//       favorites.map((favorite)=>({
-//         ...favorite,
-//         equipment: favorite.equipment
-//           ? {
-//               ...favorite.equipment,
-//               id: String(favorite.equipment._id),
-//             }
-//           : null,
-//       }))
-//     );
-//   }catch(error){
-//     console.error("Failed to fetch favorites:", error);
-//     res.status(500).send({message:"Failed to fetch favorites."});
-//   }
-// })
+  try{
+    const favorites = await favoritesCollection.aggregate([
+      { $match: { userId } },
+      { $sort: { createdAt: -1, _id: -1 } },
+      {
+        $lookup: {
+          from: "equipments",   // collection name
+          localField: "equipmentId",
+          foreignField: "_id",
+          as: "equipment",
+        },
+      },
+      { $unwind: { path: "$equipment", preserveNullAndEmptyArrays: true } },
+    ]).toArray();
 
-app.get("/favorites",(req,res)=>{
-  const {data}= req.body
-  
+    res.send(
+      favorites.map((favorite)=>({
+        ...favorite,
+        equipment: favorite.equipment
+          ? {
+              ...favorite.equipment,
+              id: String(favorite.equipment._id),
+            }
+          : null,
+      }))
+    );
+  }catch(error){
+    console.error("Failed to fetch favorites:", error);
+    res.status(500).send({message:"Failed to fetch favorites."});
+  }
 })
+
+
 
 // adding the Favorite equipment
 app.post("/favorites",async(req,res)=>{
