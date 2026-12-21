@@ -355,7 +355,7 @@ app.get("/equipments/:id",async(req,res)=>{
 })
 
 // update the equipement from edit option 
-app.put("/equipments/:id",async(req,res)=>{
+app.put("/equipments/:id",verifyToken,async(req,res)=>{
   const id = req.params.id;
   if(!ObjectId.isValid(id)){
     return res.status(400).send({message:"Invalid equipment id."})
@@ -380,7 +380,7 @@ app.delete("/equipments/:id",verifyToken,async(req,res)=>{
 })
 
 // Favorites : Checking the Favorite status in single page 
-app.get("/favorites/status",async(req,res)=>{
+app.get("/favorites/status",verifyToken,async(req,res)=>{
   const userId = String(req.query.userId || "").trim();
   const equipmentId = String(req.query.equipmentId || "").trim();
   // console.log({userId,equipmentId})
@@ -406,7 +406,7 @@ app.get("/favorites/status",async(req,res)=>{
 
 // Get all the information of Favorite by userId and then findout the information of equipment 
 
-app.get("/favorites",async(req,res)=>{
+app.get("/favorites",verifyToken,async(req,res)=>{
   const userId = String(req.query.userId || "").trim();
 
   if(!userId){
@@ -448,7 +448,7 @@ app.get("/favorites",async(req,res)=>{
 
 
 // adding the Favorite equipment
-app.post("/favorites",async(req,res)=>{
+app.post("/favorites",verifyToken,async(req,res)=>{
   const userId = String(req.body?.userId || "").trim();
   const equipmentId = String(req.body?.equipmentId || "").trim();
 
@@ -489,7 +489,7 @@ app.post("/favorites",async(req,res)=>{
   }
 })
 
-app.delete("/favorites/:equipmentId",async(req,res)=>{
+app.delete("/favorites/:equipmentId",verifyToken,async(req,res)=>{
   const userId = String(req.query.userId || "").trim();
   const equipmentId = String(req.params.equipmentId || "").trim();
 
@@ -513,7 +513,7 @@ app.delete("/favorites/:equipmentId",async(req,res)=>{
 })
 
 // Bookings
-app.get("/bookings",async(req,res)=>{
+app.get("/bookings",verifyToken,async(req,res)=>{
   // ownerId is optional: admins omit it to fetch every rental on the platform.
   const ownerId = String(req.query.ownerId || "").trim();
 
@@ -536,7 +536,7 @@ app.get("/bookings",async(req,res)=>{
   }
 })
 
-app.post("/bookings",async(req,res)=>{
+app.post("/bookings",verifyToken,async(req,res)=>{
   const customerId = String(req.body?.customerId || "").trim();
   const equipmentId = String(req.body?.equipmentId || "").trim();
   const startDate = String(req.body?.startDate || "").trim();
@@ -621,7 +621,7 @@ app.post("/bookings",async(req,res)=>{
   }
 })
 
-app.put("/bookings/:id/status",async(req,res)=>{
+app.put("/bookings/:id/status",verifyToken,async(req,res)=>{
   const id = String(req.params.id || "").trim();
   const status = String(req.body?.status || "").trim().toUpperCase();
   const ownerId = String(req.body?.ownerId || req.query.ownerId || "").trim();
@@ -665,13 +665,13 @@ app.put("/bookings/:id/status",async(req,res)=>{
 
 
 
-app.get("/users",async(req,res)=>{
+app.get("/users",verifyToken,async(req,res)=>{
   // const query={}
   const result = await allUsersCollection.find({}).toArray()
   res.send(result)
 })
 
-app.patch("/userstatus",async(req,res)=>{
+app.patch("/userstatus",verifyToken,async(req,res)=>{
   const {userId,nextStatus} = req.body
   console.log(userId,nextStatus)
   const result = await allUsersCollection.updateOne({_id:new ObjectId(userId) },{$set:{
@@ -682,7 +682,7 @@ app.patch("/userstatus",async(req,res)=>{
   res.send(result)
 })
 
-app.patch("/updateroles", async(req,res)=>{
+app.patch("/updateroles",verifyToken, async(req,res)=>{
   const {userId,nextRole} = req.body
   console.log(userId,nextRole)
    const result = await allUsersCollection.updateOne({_id:new ObjectId(userId) },{$set:{
