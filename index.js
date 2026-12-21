@@ -11,6 +11,7 @@ app.use(express.json())
 app.use(cors())
 
 
+
 // connect to MongoDB
 const client = new MongoClient(`mongodb+srv://${process.env.DB_USER}:${process.env.DB_PASSWORD}@cluster0.qaupbfi.mongodb.net`);
 
@@ -30,6 +31,59 @@ const equipmentsCollection = db.collection("equipments");
 const favoritesCollection = db.collection("favorites");
 const bookingsCollection = db.collection("bookings");
 const allUsersCollection =db.collection("user")
+const sessionCollection = db.collection("session")
+
+
+
+const verifyToken = async(req,res,next)=>{
+  const authHeader = req.headers.authorization
+  if(!authHeader){
+    res.send({
+      status:401,
+      message:"unauthorized"
+    })
+    return;
+  }
+  const token = authHeader.split(" ")[1];
+  if(!token){
+    res.send({
+      status:401,
+      message:"You have No Token"
+    })
+    return;
+  }
+  const query = {token};
+  const session = await sessionCollection.findOne(query);
+  if(!session){
+    res.send({
+      status:401,
+      message:"Token Not Found"
+    })
+    return;
+  }
+ 
+  const myuserId = await session.userId;
+  // console.log("myuserId",myuserId)
+  const userQuery ={_id:new ObjectId(myuserId)}
+
+  // console.log(userQuery)
+  const user = await allUsersCollection.findOne(userQuery);
+  // console.log(user)
+  if(!user){
+   res.send({
+      status:401,
+      message:"users Not Found"
+    })
+    return;
+  }
+
+  req.user = user
+
+  next();
+}
+
+
+
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 const RENTAL_TYPES = ["Daily", "Weekly", "Monthly"];
@@ -147,7 +201,7 @@ function getBookingUnits(rentalType, startDate, endDate) {
 //   await client.close();
 // }
 
-app.post("/addequipments",async(req,res)=>{
+app.post("/addequipments",verifyToken,async(req,res)=>{
     const equipments = {
         ...req.body,
         createdAt: req.body?.createdAt || new Date().toISOString(),
@@ -318,7 +372,7 @@ app.put("/equipments/:id",async(req,res)=>{
     res.status(500).send({message:"Failed to update equipment."})
   }
 })
-app.delete("/equipments/:id",async(req,res)=>{
+app.delete("/equipments/:id",verifyToken,async(req,res)=>{
   const id = req.params.id;
   console.log(id)
   const result = await equipmentsCollection.deleteOne({_id:new ObjectId(id)})
